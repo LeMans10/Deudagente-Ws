@@ -7,6 +7,11 @@ y este proyecto adhiere a [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 
 ## [Unreleased]
 
+### Added
+- Script local OAuth2 `scripts/auth_gdrive.py` restringido al scope `https://www.googleapis.com/auth/drive.file` para generar `GDRIVE_REFRESH_TOKEN`.
+- Almacenamiento privado en Google Drive (`app/drive/storage.py`) con creación idempotente de `FinanzasBot/Evidencias/YYYY/MM/`, cálculo de hash SHA-256, subida sin permisos públicos y soporte para respaldos con retención de 30 días.
+- Pruebas unitarias de Google Drive con mocks en `tests/test_drive.py`.
+
 ## [0.1.0] - 2026-12-02
 
 ### Added
