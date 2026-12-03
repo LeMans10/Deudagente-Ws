@@ -42,7 +42,7 @@ class HealthAttributes(BaseModel):
     """Atributos del recurso `health` en JSON:API."""
 
     status: str = Field(..., examples=["ok"])
-    version: str = Field(..., examples=["0.1.0"])
+    version: str = Field(..., examples=["1.0.0"])
     environment: str = Field(..., examples=["development"])
 
 

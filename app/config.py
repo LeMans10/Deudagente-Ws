@@ -22,7 +22,7 @@ class Settings(BaseSettings):
 
     # Entorno de aplicación
     APP_ENV: Literal["development", "staging", "production", "test"] = "development"
-    APP_VERSION: str = "0.1.0"
+    APP_VERSION: str = "1.0.0"
     LOG_LEVEL: str = "INFO"
     TIMEZONE: str = "America/Caracas"
 
