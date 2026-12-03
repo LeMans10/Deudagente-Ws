@@ -10,9 +10,17 @@ import httpx
 from fastapi import FastAPI, Request, status
 from pydantic import BaseModel, Field
 
+from app.ai.extractor import FinancialExtractor
 from app.config import Settings, get_settings
 from app.core.logging import configure_logging, get_logger
 from app.core.responses import JsonApiDocument, JsonApiErrorDocument, jsonapi_success
+from app.db.client import create_supabase_client
+from app.db.debtors import DebtorRepository
+from app.db.transactions import TransactionRepository
+from app.drive.storage import DriveStorage, build_drive_service
+from app.handlers.message_flow import MessageFlowHandler
+from app.rates.service import RatesService
+from app.whatsapp.client import WhatsAppClient
 from app.whatsapp.router import MessageProcessor
 from app.whatsapp.router import router as whatsapp_router
 
@@ -50,6 +58,46 @@ def create_app(
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         http_client = httpx.AsyncClient(timeout=15.0)
         application.state.http_client = http_client
+
+        if (
+            application.state.message_processor is None
+            and resolved_settings.APP_ENV != "test"
+        ):
+            try:
+                supabase_client = create_supabase_client(resolved_settings)
+                debtor_repo = DebtorRepository(supabase_client)
+                tx_repo = TransactionRepository(supabase_client)
+                drive_service = build_drive_service(resolved_settings)
+                drive_storage = DriveStorage(
+                    service=drive_service,
+                    root_folder_id=resolved_settings.GDRIVE_ROOT_FOLDER_ID,
+                )
+                whatsapp_client = WhatsAppClient(
+                    token=resolved_settings.WHATSAPP_TOKEN.get_secret_value(),
+                    phone_number_id=resolved_settings.WHATSAPP_PHONE_NUMBER_ID,
+                    http_client=http_client,
+                )
+                rates_service = RatesService(tx_repo=tx_repo, http_client=http_client)
+                extractor = FinancialExtractor(
+                    api_key=resolved_settings.GEMINI_API_KEY.get_secret_value(),
+                    model=resolved_settings.GEMINI_MODEL,
+                )
+                flow_handler = MessageFlowHandler(
+                    settings=resolved_settings,
+                    whatsapp=whatsapp_client,
+                    debtor_repo=debtor_repo,
+                    tx_repo=tx_repo,
+                    rates_service=rates_service,
+                    extractor=extractor,
+                    drive_storage=drive_storage,
+                )
+                application.state.message_processor = flow_handler.handle_message
+            except Exception as exc:
+                logger.warning(
+                    "No se pudo inicializar el flujo automático al arranque",
+                    extra={"error": str(exc)},
+                )
+
         logger.info(
             "Iniciando DeudAgente",
             extra={

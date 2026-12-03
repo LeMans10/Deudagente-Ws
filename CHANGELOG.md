@@ -21,6 +21,9 @@ y este proyecto adhiere a [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 - Esquemas Pydantic v2 y JSON Schema estricto para Structured Outputs (`app/ai/schemas.py`).
 - Extractor multimodal NLP + OCR (`app/ai/extractor.py`) sobre `google-genai` Interactions API usando `gemini-4-hydrogen` (sustituyendo al legado `gemini-2.5-flash`), inyección de los top 20 deudores frecuentes, `store=False`, soporte de imágenes/notas de voz y extracción de `tasa_personalizada`.
 - Suite de pruebas del extractor IA en `tests/test_extractor.py`.
+- Máquina de estados conversacional completa (`app/handlers/message_flow.py`) con idempotencia por `wamid`, flujo de borradores `pending` -> **Confirmar** / **Editar** / **Cancelar**, verificación de PIN para montos altos y anulaciones inmutables, subida diferida de captures a Google Drive y consultas de saldo/deudores/evidencias.
+- Integración automática del flujo completo en el lifespan de `app/main.py`.
+- Pruebas de punta a punta de la máquina de estados en `tests/test_message_flow.py`.
 
 ## [0.1.0] - 2026-12-02
 
