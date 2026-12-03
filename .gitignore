@@ -1,0 +1,30 @@
+# Entornos virtuales y Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Variables de entorno y credenciales locales
+.env
+.env.*
+!.env.example
+client_secret*.json
+credentials*.json
+token.json
+
+# Herramientas de calidad y pruebas
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# SO y editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
