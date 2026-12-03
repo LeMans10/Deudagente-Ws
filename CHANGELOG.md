@@ -18,6 +18,9 @@ y este proyecto adhiere a [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 - Suite de pruebas de seguridad y contrato HTTP en `tests/test_security.py`.
 - Motor de tasas de cambio (`app/rates/bcv.py`, `app/rates/binance_p2p.py`, `app/rates/service.py`) con consulta BCV oficial, promedio USDT/VES P2P de comerciantes verificados en `Decimal`, caché diario automático con fallback ante errores/timeouts y preservación independiente de `tasa_personalizada`.
 - Suite de pruebas del motor de tasas en `tests/test_rates.py`.
+- Esquemas Pydantic v2 y JSON Schema estricto para Structured Outputs (`app/ai/schemas.py`).
+- Extractor multimodal NLP + OCR (`app/ai/extractor.py`) sobre `google-genai` Interactions API usando `gemini-4-hydrogen` (sustituyendo al legado `gemini-2.5-flash`), inyección de los top 20 deudores frecuentes, `store=False`, soporte de imágenes/notas de voz y extracción de `tasa_personalizada`.
+- Suite de pruebas del extractor IA en `tests/test_extractor.py`.
 
 ## [0.1.0] - 2026-12-02
 
