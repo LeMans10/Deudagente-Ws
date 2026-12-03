@@ -16,6 +16,8 @@ y este proyecto adhiere a [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 - Rutas `GET /webhook`, `POST /webhook` con `BackgroundTasks` y `GET /api/v1/health` bajo JSON:API + OpenAPI 3.1 (`app/main.py`), desactivando `/docs` y `/redoc` en `production`.
 - Script `scripts/export_openapi.py` y especificación exportada `docs/openapi.json`.
 - Suite de pruebas de seguridad y contrato HTTP en `tests/test_security.py`.
+- Motor de tasas de cambio (`app/rates/bcv.py`, `app/rates/binance_p2p.py`, `app/rates/service.py`) con consulta BCV oficial, promedio USDT/VES P2P de comerciantes verificados en `Decimal`, caché diario automático con fallback ante errores/timeouts y preservación independiente de `tasa_personalizada`.
+- Suite de pruebas del motor de tasas en `tests/test_rates.py`.
 
 ## [0.1.0] - 2026-12-02
 
