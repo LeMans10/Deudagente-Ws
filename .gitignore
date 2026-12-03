@@ -8,13 +8,42 @@ __pycache__/
 dist/
 build/
 
-# Variables de entorno y credenciales locales
+# Variables de entorno, secretos y credenciales locales (NUNCA subir a Git)
 .env
 .env.*
 !.env.example
-client_secret*.json
-credentials*.json
-token.json
+*.env
+*.secret
+*.secrets
+secrets/
+*client_secret*.json
+*service_account*.json
+*credentials*.json
+token*.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+
+# Respaldos, capturas locales, dumps y logs
+*.enc
+backup_*.json
+backup_*.enc
+*.sql.bak
+dump_*.sql
+*.sqlite
+*.db
+*.log
+logs/
+captures/
+evidencias_local/
+
+# Túneles locales y temporales
+ngrok.yml
+cloudflared*.yml
+*.tmp
+*.bak
 
 # Herramientas de calidad y pruebas
 .pytest_cache/
