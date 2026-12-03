@@ -11,6 +11,11 @@ y este proyecto adhiere a [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 - Script local OAuth2 `scripts/auth_gdrive.py` restringido al scope `https://www.googleapis.com/auth/drive.file` para generar `GDRIVE_REFRESH_TOKEN`.
 - Almacenamiento privado en Google Drive (`app/drive/storage.py`) con creación idempotente de `FinanzasBot/Evidencias/YYYY/MM/`, cálculo de hash SHA-256, subida sin permisos públicos y soporte para respaldos con retención de 30 días.
 - Pruebas unitarias de Google Drive con mocks en `tests/test_drive.py`.
+- Capa de seguridad criptográfica (`app/security/webhook_auth.py` con HMAC-SHA256 y lista blanca `ALLOWED_WA_ID`; `app/security/pin_guard.py` con Argon2id y PBKDF2-HMAC-SHA256).
+- Cliente asíncrono de WhatsApp Cloud API (`app/whatsapp/client.py`) con texto, botones interactivos (`confirm_`/`edit_`/`cancel_`) y descarga autenticada de media.
+- Rutas `GET /webhook`, `POST /webhook` con `BackgroundTasks` y `GET /api/v1/health` bajo JSON:API + OpenAPI 3.1 (`app/main.py`), desactivando `/docs` y `/redoc` en `production`.
+- Script `scripts/export_openapi.py` y especificación exportada `docs/openapi.json`.
+- Suite de pruebas de seguridad y contrato HTTP en `tests/test_security.py`.
 
 ## [0.1.0] - 2026-12-02
 

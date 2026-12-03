@@ -1,0 +1,410 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "DeudAgente API",
+    "description": "Backend privado en Python/FastAPI para el agente financiero personal por WhatsApp con Supabase (PostgreSQL), Google Drive y Gemini.",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Estado de salud del servicio",
+        "description": "Retorna el estado operativo del servicio bajo el contrato estándar JSON:API.",
+        "operationId": "health_check_api_v1_health_get",
+        "responses": {
+          "200": {
+            "description": "Servicio saludable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonApiDocument_HealthAttributes_"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Error interno inesperado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonApiErrorDocument"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/webhook": {
+      "get": {
+        "tags": [
+          "WhatsApp Webhook"
+        ],
+        "summary": "Verificación inicial del webhook de Meta",
+        "description": "Valida `hub.mode=subscribe` y `hub.verify_token` configurado para responder el reto `hub.challenge` en texto plano.",
+        "operationId": "verify_webhook_webhook_get",
+        "parameters": [
+          {
+            "name": "hub.mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Hub.Mode"
+            }
+          },
+          {
+            "name": "hub.verify_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Hub.Verify Token"
+            }
+          },
+          {
+            "name": "hub.challenge",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Hub.Challenge"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reto verificado correctamente.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token de verificación inválido.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonApiErrorDocument"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "WhatsApp Webhook"
+        ],
+        "summary": "Recepción de eventos entrantes de WhatsApp Cloud API",
+        "description": "Valida la firma criptográfica `X-Hub-Signature-256` contra el cuerpo crudo, aplica la lista blanca estricta `ALLOWED_WA_ID` y delega el procesamiento en segundo plano para responder `200 OK` sin timeouts.",
+        "operationId": "receive_webhook_webhook_post",
+        "responses": {
+          "200": {
+            "description": "Evento recibido o ignorado silenciosamente por whitelist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookAckResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Payload JSON malformado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonApiErrorDocument"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Firma HMAC-SHA256 ausente o inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonApiErrorDocument"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthAttributes": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "examples": [
+              "ok"
+            ]
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "examples": [
+              "0.1.0"
+            ]
+          },
+          "environment": {
+            "type": "string",
+            "title": "Environment",
+            "examples": [
+              "development"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "version",
+          "environment"
+        ],
+        "title": "HealthAttributes",
+        "description": "Atributos del recurso `health` en JSON:API."
+      },
+      "JsonApiDocument_HealthAttributes_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/JsonApiResource_HealthAttributes_"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/JsonApiMeta"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "JsonApiDocument[HealthAttributes]"
+      },
+      "JsonApiError": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "Código HTTP en formato cadena."
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "Código simbólico de error interno."
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "Resumen legible del error."
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail",
+            "description": "Detalle específico del error."
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "code",
+          "title"
+        ],
+        "title": "JsonApiError",
+        "description": "Objeto de error estándar compatible con JSON:API / RFC 9457."
+      },
+      "JsonApiErrorDocument": {
+        "properties": {
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/JsonApiError"
+            },
+            "type": "array",
+            "title": "Errors"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/JsonApiMeta"
+          }
+        },
+        "type": "object",
+        "required": [
+          "errors"
+        ],
+        "title": "JsonApiErrorDocument",
+        "description": "Documento de respuesta de error bajo formato JSON:API."
+      },
+      "JsonApiMeta": {
+        "properties": {
+          "timestamp": {
+            "type": "string",
+            "title": "Timestamp"
+          },
+          "correlation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correlation Id"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "JsonApiMeta",
+        "description": "Metadatos estándar incluidos en respuestas JSON:API."
+      },
+      "JsonApiResource_HealthAttributes_": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type",
+            "description": "Tipo de recurso JSON:API."
+          },
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Identificador único del recurso."
+          },
+          "attributes": {
+            "$ref": "#/components/schemas/HealthAttributes",
+            "description": "Atributos tipados del recurso."
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "id",
+          "attributes"
+        ],
+        "title": "JsonApiResource[HealthAttributes]"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "WebhookAckResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "WebhookAckResponse",
+        "description": "Respuesta rápida exigida por Meta WhatsApp Cloud API."
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "System",
+      "description": "Endpoints internos de salud y observabilidad bajo formato JSON:API."
+    },
+    {
+      "name": "WhatsApp Webhook",
+      "description": "Verificación y recepción segura de eventos de Meta WhatsApp Cloud API."
+    }
+  ]
+}
