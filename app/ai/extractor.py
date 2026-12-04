@@ -18,7 +18,31 @@ logger = get_logger(__name__)
 
 # Sustitución recomendada: `gemini-2.5-flash` está deprecado; usar `gemini-4-hydrogen`.
 DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
+DEFAULT_FALLBACK_MODELS: tuple[str, ...] = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
 CARACAS_TZ = ZoneInfo("America/Caracas")
+
+_TRANSIENT_ERROR_MARKERS = (
+    "503",
+    "429",
+    "500",
+    "502",
+    "504",
+    "service_unavailable",
+    "unavailable",
+    "high demand",
+    "overloaded",
+    "rate limit",
+    "resource_exhausted",
+    "timeout",
+)
+
+
+def _is_transient_ai_error(exc: Exception) -> bool:
+    status_code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    if status_code in (429, 500, 502, 503, 504):
+        return True
+    message = str(exc).lower()
+    return any(marker in message for marker in _TRANSIENT_ERROR_MARKERS)
 
 
 def build_system_instruction(
@@ -105,6 +129,7 @@ class FinancialExtractor:
         api_key: str | None = None,
         model: str = DEFAULT_GEMINI_MODEL,
         client: Any | None = None,
+        fallback_models: Sequence[str] = DEFAULT_FALLBACK_MODELS,
     ) -> None:
         if client is not None:
             self._client = client
@@ -113,6 +138,7 @@ class FinancialExtractor:
                 raise ValueError("Se requiere GEMINI_API_KEY o un cliente genai inyectado.")
             self._client = genai.Client(api_key=api_key)
         self._model = model
+        self._fallback_models = tuple(m for m in fallback_models if m != model)
 
     @property
     def model(self) -> str:
@@ -175,17 +201,40 @@ class FinancialExtractor:
             active_draft_context=active_draft_context,
         )
 
-        interaction = await self._client.aio.interactions.create(
-            model=self._model,
-            input=parts,
-            system_instruction=system_instruction,
-            response_format={
-                "type": "text",
-                "mime_type": "application/json",
-                "schema_": extraction_json_schema(),
-            },
-            store=False,
-        )
+        candidate_models = (self._model, *self._fallback_models)
+        interaction: Any = None
+        used_model = self._model
+        last_error: Exception | None = None
+
+        for idx, model_name in enumerate(candidate_models):
+            try:
+                interaction = await self._client.aio.interactions.create(
+                    model=model_name,
+                    input=parts,
+                    system_instruction=system_instruction,
+                    response_format={
+                        "type": "text",
+                        "mime_type": "application/json",
+                        "schema_": extraction_json_schema(),
+                    },
+                    store=False,
+                )
+                used_model = model_name
+                break
+            except Exception as exc:
+                last_error = exc
+                has_more = idx < len(candidate_models) - 1
+                if has_more and _is_transient_ai_error(exc):
+                    logger.warning(
+                        "Modelo Gemini con error transitorio, intentando fallback",
+                        extra={"failed_model": model_name, "error": str(exc)[:200]},
+                    )
+                    continue
+                raise
+
+        if interaction is None:
+            raise RuntimeError("No se obtuvo respuesta de ningún modelo Gemini.") from last_error
+
         raw_output = interaction.output_text
         if not raw_output:
             raise RuntimeError("Gemini devolvió una respuesta vacía sin JSON estructurado.")
@@ -194,6 +243,10 @@ class FinancialExtractor:
         result = ExtractionResult.model_validate_json(cleaned_json)
         logger.info(
             "Extracción IA completada",
-            extra={"intent": result.intent.value, "has_ocr": result.ocr_raw_json is not None},
+            extra={
+                "model": used_model,
+                "intent": result.intent.value,
+                "has_ocr": result.ocr_raw_json is not None,
+            },
         )
         return result

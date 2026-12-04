@@ -163,15 +163,28 @@ class MessageFlowHandler:
 
         # 5. Extracción multimodal con inyección de top 20 deudores frecuentes
         frequent_debtors = self._debtor_repo.get_top_frequent(limit=20)
-        extraction = await self._extractor.extract(
-            text=user_text,
-            frequent_debtors=frequent_debtors,
-            image_bytes=image_bytes,
-            image_mime_type=image_mime,
-            audio_bytes=audio_bytes,
-            audio_mime_type=audio_mime,
-            active_draft_context=active_draft_context,
-        )
+        try:
+            extraction = await self._extractor.extract(
+                text=user_text,
+                frequent_debtors=frequent_debtors,
+                image_bytes=image_bytes,
+                image_mime_type=image_mime,
+                audio_bytes=audio_bytes,
+                audio_mime_type=audio_mime,
+                active_draft_context=active_draft_context,
+            )
+        except Exception as exc:
+            self._processed_wamids.discard(message.wamid)
+            logger.error(
+                "Error llamando al extractor Gemini",
+                extra={"wamid": message.wamid, "error": str(exc)[:250]},
+            )
+            await self._whatsapp.send_text(
+                message.wa_id,
+                "El servicio de IA está saturado temporalmente (503). "
+                "Por favor reenvía tu mensaje en unos segundos.",
+            )
+            return
 
         # Si el usuario estaba explícitamente editando un borrador y envió correcciones
         if active_draft_id is not None and extraction.intent in (

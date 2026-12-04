@@ -177,3 +177,41 @@ async def test_extract_income_expense_and_balance_query() -> None:
     )
     assert res_query.intent == IntentType.CONSULTAR_SALDO
     assert res_query.consulta_alias == "Carlos Ruiz"
+
+
+@pytest.mark.asyncio
+async def test_extract_falls_back_on_503_service_unavailable() -> None:
+    attempted_models: list[str] = []
+
+    class _FlakyInteractions:
+        async def create(self, **kwargs: Any) -> _FakeInteractionResponse:
+            model = kwargs["model"]
+            attempted_models.append(model)
+            if model == DEFAULT_GEMINI_MODEL:
+                raise RuntimeError("503 service_unavailable: high demand")
+            return _FakeInteractionResponse(
+                output_text=json.dumps(
+                    {
+                        "intent": "registrar_movimiento",
+                        "movimiento": {
+                            "tipo": "compra_divisa",
+                            "monto": "50.00",
+                            "moneda": "USDT",
+                            "tasa_personalizada": "65.00",
+                        },
+                        "confianza": 0.97,
+                    }
+                )
+            )
+
+    class _FlakyClient:
+        def __init__(self) -> None:
+            self.aio = type("_Aio", (), {"interactions": _FlakyInteractions()})()
+
+    extractor = FinancialExtractor(client=_FlakyClient(), model=DEFAULT_GEMINI_MODEL)
+    result = await extractor.extract(text="Compré 50 USDT a tasa 65")
+
+    assert attempted_models == [DEFAULT_GEMINI_MODEL, "gemini-3.5-flash-lite"]
+    assert result.movimiento is not None
+    assert result.movimiento.tipo == TipoTransaccion.COMPRA_DIVISA
+    assert result.movimiento.monto == Decimal("50.00")
