@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -18,12 +18,18 @@ from app.db.models import (
     Debtor,
     EstadoTransaccion,
     EvidenceCreate,
+    FxBalanceSummary,
+    MonedaTipo,
+    RecurrenciaRecordatorio,
+    ReminderCreate,
     TipoTransaccion,
     Transaction,
     TransactionCreate,
     TransactionDraftUpdate,
 )
+from app.db.reminders import ReminderRepository
 from app.db.transactions import TransactionRepository
+from app.drive.sheets import FxSheetsLedger
 from app.drive.storage import DriveStorage
 from app.rates.service import ExchangeRatesSnapshot, RatesService
 from app.security.pin_guard import requires_pin, validate_pin_format, verify_pin
@@ -32,6 +38,9 @@ from app.whatsapp.client import IncomingWhatsAppMessage, WhatsAppClient
 logger = get_logger(__name__)
 
 CARACAS_TZ = ZoneInfo("America/Caracas")
+MONEY_QUANTUM = Decimal("0.01")
+FX_TYPES = (TipoTransaccion.COMPRA_DIVISA, TipoTransaccion.VENTA_DIVISA)
+FX_CURRENCIES = (MonedaTipo.USD, MonedaTipo.USDT)
 
 _TIPO_LABELS: dict[TipoTransaccion, str] = {
     TipoTransaccion.DEUDA_POR_COBRAR: "Deuda por cobrar",
@@ -40,6 +49,15 @@ _TIPO_LABELS: dict[TipoTransaccion, str] = {
     TipoTransaccion.ABONO_REALIZADO: "Abono realizado",
     TipoTransaccion.ENTRADA: "Entrada",
     TipoTransaccion.SALIDA: "Salida",
+    TipoTransaccion.COMPRA_DIVISA: "Compra de divisas",
+    TipoTransaccion.VENTA_DIVISA: "Venta de divisas",
+}
+
+_RECURRENCIA_LABELS: dict[RecurrenciaRecordatorio, str] = {
+    RecurrenciaRecordatorio.ONCE: "Una vez",
+    RecurrenciaRecordatorio.DAILY: "Diario",
+    RecurrenciaRecordatorio.WEEKLY: "Semanal",
+    RecurrenciaRecordatorio.MONTHLY: "Mensual",
 }
 
 
@@ -74,6 +92,8 @@ class MessageFlowHandler:
         rates_service: RatesService,
         extractor: FinancialExtractor,
         drive_storage: DriveStorage,
+        reminder_repo: ReminderRepository | None = None,
+        fx_sheets: FxSheetsLedger | None = None,
     ) -> None:
         self._settings = settings
         self._whatsapp = whatsapp
@@ -82,6 +102,8 @@ class MessageFlowHandler:
         self._rates_service = rates_service
         self._extractor = extractor
         self._drive_storage = drive_storage
+        self._reminder_repo = reminder_repo
+        self._fx_sheets = fx_sheets
 
         # Estado conversacional efímero (los borradores contables viven en Supabase)
         self._processed_wamids: set[str] = set()
@@ -187,15 +209,24 @@ class MessageFlowHandler:
             await self._handle_edit_draft(message.wa_id, latest.id, extraction)
         elif intent == IntentType.CONSULTAR_SALDO:
             await self._handle_balance_query(message.wa_id, extraction)
+        elif intent == IntentType.CONSULTAR_BALANCE_DIVISAS:
+            await self._handle_fx_balance_query(message.wa_id)
         elif intent == IntentType.LISTAR_DEUDORES:
             await self._handle_list_debtors(message.wa_id)
         elif intent == IntentType.VER_EVIDENCIA:
             await self._handle_view_evidence(message.wa_id, extraction)
         elif intent == IntentType.ANULAR_MOVIMIENTO:
             await self._handle_void_request(message, extraction)
+        elif intent == IntentType.CREAR_RECORDATORIO:
+            await self._handle_create_reminder(message.wa_id, extraction)
+        elif intent == IntentType.LISTAR_RECORDATORIOS:
+            await self._handle_list_reminders(message.wa_id)
+        elif intent == IntentType.CANCELAR_RECORDATORIO:
+            await self._handle_cancel_reminder(message.wa_id, extraction)
         else:
             reply = extraction.respuesta_sugerida or (
-                "Puedo registrar deudas, abonos, entradas y salidas (con o sin capture), "
+                "Puedo registrar deudas, abonos, entradas, salidas y compra/venta de USD/USDT "
+                "(con respaldo automático en Google Sheets), gestionar recordatorios de cobro, "
                 "consultar saldos, listar deudores, mostrar evidencias o anular movimientos."
             )
             await self._whatsapp.send_text(message.wa_id, reply)
@@ -436,6 +467,14 @@ class MessageFlowHandler:
             motivo=challenge.motivo or "Anulación autorizada con PIN",
             contra_wamid=f"{message.wamid}.void",
         )
+        if voided.tipo in FX_TYPES and self._fx_sheets is not None:
+            try:
+                self._fx_sheets.sync_summary(self._tx_repo.get_fx_balance())
+            except Exception as exc:
+                logger.warning(
+                    "No se pudo actualizar Resumen en Google Sheets tras anulación FX",
+                    extra={"error": str(exc)},
+                )
         await self._whatsapp.send_text(
             message.wa_id,
             f"Movimiento anulado correctamente (estado: {voided.estado.value}). "
@@ -498,6 +537,38 @@ class MessageFlowHandler:
                     lines.append(
                         f"  * {bal.moneda.value}: Por cobrar {bal.saldo_por_cobrar:.2f} | "
                         f"Por pagar {bal.saldo_por_pagar:.2f} | Neto {bal.saldo_neto:.2f}"
+                    )
+
+        if confirmed.tipo in FX_TYPES and confirmed.moneda in FX_CURRENCIES:
+            fx_summary = self._tx_repo.get_fx_balance()
+            tasa_aplicada = (
+                confirmed.tasa_personalizada or confirmed.tasa_usdt_p2p or confirmed.tasa_bcv
+            )
+            if tasa_aplicada is not None:
+                total_ves = (confirmed.monto * tasa_aplicada).quantize(
+                    MONEY_QUANTUM, rounding=ROUND_HALF_UP
+                )
+                lines.append(
+                    f"- Equivalente VES: {total_ves:.2f} VES (tasa {tasa_aplicada:.4f})"
+                )
+            lines.append(
+                f"\nBalance neto divisas (USD+USDT): {fx_summary.saldo_neto_usd_equiv:.2f}"
+            )
+            if self._fx_sheets is not None:
+                try:
+                    sync_res = self._fx_sheets.record_fx_transaction(
+                        tx=confirmed,
+                        summary=fx_summary,
+                        alias=alias_name if confirmed.deudor_id is not None else None,
+                    )
+                    lines.append(f"- Respaldo Google Sheets: {sync_res.spreadsheet_url}")
+                except Exception as exc:
+                    logger.warning(
+                        "Transacción FX confirmada pero falló sincronización con Google Sheets",
+                        extra={"tx_id": str(confirmed.id), "error": str(exc)},
+                    )
+                    lines.append(
+                        "- Aviso: guardado en Supabase, pero no se pudo sincronizar Google Sheets."
                     )
 
         await self._whatsapp.send_text(wa_id, "\n".join(lines))
@@ -632,6 +703,188 @@ class MessageFlowHandler:
             "Ingresa tu PIN de 4–6 dígitos para autorizar la anulación (o escribe 'cancelar').",
         )
 
+    async def _handle_fx_balance_query(self, wa_id: str) -> None:
+        summary: FxBalanceSummary = self._tx_repo.get_fx_balance()
+        if not summary.by_currency:
+            await self._whatsapp.send_text(
+                wa_id,
+                "Aún no tienes compras ni ventas de USD/USDT confirmadas.",
+            )
+            return
+
+        lines = ["Balance de compra y venta de divisas (USD / USDT):"]
+        for item in summary.by_currency:
+            lines.append(f"\n[{item.moneda.value}]")
+            lines.append(
+                f"  - Comprado: {item.total_comprado:.2f} ({item.operaciones_compra} ops) | "
+                f"Vendido: {item.total_vendido:.2f} ({item.operaciones_venta} ops)"
+            )
+            lines.append(f"  - Saldo neto: {item.saldo_neto_divisa:.2f} {item.moneda.value}")
+            buy_str = (
+                f"{item.tasa_promedio_compra:.4f}"
+                if item.tasa_promedio_compra is not None
+                else "N/D"
+            )
+            sell_str = (
+                f"{item.tasa_promedio_venta:.4f}"
+                if item.tasa_promedio_venta is not None
+                else "N/D"
+            )
+            lines.append(f"  - Tasa prom. compra: {buy_str} | venta: {sell_str}")
+            if item.spread_promedio_ves is not None:
+                pnl_str = (
+                    f"{item.ganancia_realizada_ves:.2f} VES"
+                    if item.ganancia_realizada_ves is not None
+                    else "N/D"
+                )
+                lines.append(
+                    f"  - Spread prom.: {item.spread_promedio_ves:.4f} VES | "
+                    f"Ganancia realizada: {pnl_str}"
+                )
+
+        lines.append("\n[TOTAL CONSOLIDADO USD+USDT]")
+        lines.append(
+            f"  - Comprado: {summary.total_comprado_usd_equiv:.2f} | "
+            f"Vendido: {summary.total_vendido_usd_equiv:.2f} | "
+            f"Neto: {summary.saldo_neto_usd_equiv:.2f}"
+        )
+        lines.append(
+            f"  - VES compras: {summary.ves_gastado_compras:.2f} | "
+            f"VES ventas: {summary.ves_recibido_ventas:.2f}"
+        )
+        if self._fx_sheets is not None:
+            try:
+                sheet_url = self._fx_sheets.get_spreadsheet_url()
+                lines.append(f"\nHoja Google Sheets: {sheet_url}")
+            except Exception as exc:
+                logger.warning(
+                    "No se pudo obtener enlace de Google Sheets FX",
+                    extra={"error": str(exc)},
+                )
+
+        await self._whatsapp.send_text(wa_id, "\n".join(lines))
+
+    async def _handle_create_reminder(self, wa_id: str, extraction: ExtractionResult) -> None:
+        if self._reminder_repo is None:
+            await self._whatsapp.send_text(
+                wa_id,
+                "El módulo de recordatorios no está habilitado en esta instancia.",
+            )
+            return
+
+        rem = extraction.recordatorio
+        if rem is None or not rem.alias or rem.programado_para is None:
+            await self._whatsapp.send_text(
+                wa_id,
+                "Para crear un recordatorio necesito el contacto y la fecha/hora. "
+                "Ejemplo: 'Recuérdame cobrarle 50$ a Juan mañana a las 10am'.",
+            )
+            return
+
+        scheduled_dt = rem.programado_para
+        if scheduled_dt.tzinfo is None:
+            scheduled_dt = scheduled_dt.replace(tzinfo=CARACAS_TZ)
+
+        debtor, _ = self._debtor_repo.get_or_create(rem.alias)
+        created = self._reminder_repo.create(
+            ReminderCreate(
+                deudor_id=debtor.id,
+                monto_esperado=rem.monto_esperado,
+                moneda=rem.moneda or MonedaTipo.USD,
+                mensaje=rem.mensaje,
+                programado_para=scheduled_dt.astimezone(UTC),
+                recurrencia=rem.recurrencia,
+            )
+        )
+
+        local_str = created.programado_para.astimezone(CARACAS_TZ).strftime("%Y-%m-%d %H:%M")
+        lines = [
+            "Recordatorio de cobro programado",
+            f"- ID: {str(created.id)[:8]}",
+            f"- Contacto: {debtor.alias_principal}",
+            f"- Fecha/hora: {local_str} (VET)",
+            f"- Frecuencia: {_RECURRENCIA_LABELS[created.recurrencia]}",
+        ]
+        if created.monto_esperado is not None:
+            lines.append(
+                f"- Monto a cobrar: {created.monto_esperado:.2f} {created.moneda.value}"
+            )
+        if created.mensaje:
+            lines.append(f"- Nota: {created.mensaje}")
+
+        await self._whatsapp.send_text(wa_id, "\n".join(lines))
+
+    async def _handle_list_reminders(self, wa_id: str) -> None:
+        if self._reminder_repo is None:
+            await self._whatsapp.send_text(
+                wa_id,
+                "El módulo de recordatorios no está habilitado en esta instancia.",
+            )
+            return
+
+        pending = self._reminder_repo.list_pending()
+        if not pending:
+            await self._whatsapp.send_text(
+                wa_id,
+                "No tienes recordatorios de cobro pendientes.",
+            )
+            return
+
+        lines = ["Recordatorios de cobro pendientes:"]
+        for item in pending:
+            debtor = self._debtor_repo.get_by_id(item.deudor_id)
+            alias = debtor.alias_principal if debtor else "Contacto"
+            local_str = item.programado_para.astimezone(CARACAS_TZ).strftime("%Y-%m-%d %H:%M")
+            amount_part = (
+                f" | {item.monto_esperado:.2f} {item.moneda.value}"
+                if item.monto_esperado is not None
+                else ""
+            )
+            note_part = f" — {item.mensaje}" if item.mensaje else ""
+            lines.append(
+                f"- [{str(item.id)[:8]}] {alias} ({local_str} VET, "
+                f"{_RECURRENCIA_LABELS[item.recurrencia]}){amount_part}{note_part}"
+            )
+        await self._whatsapp.send_text(wa_id, "\n".join(lines))
+
+    async def _handle_cancel_reminder(self, wa_id: str, extraction: ExtractionResult) -> None:
+        if self._reminder_repo is None:
+            await self._whatsapp.send_text(
+                wa_id,
+                "El módulo de recordatorios no está habilitado en esta instancia.",
+            )
+            return
+
+        rem = extraction.recordatorio
+        short_id = rem.recordatorio_id_corto.strip().lower() if (
+            rem and rem.recordatorio_id_corto
+        ) else None
+        alias_query = (rem.alias if rem else None) or extraction.consulta_alias
+
+        candidates = self._reminder_repo.list_pending()
+        targets = []
+        if short_id:
+            targets = [item for item in candidates if str(item.id).lower().startswith(short_id)]
+        elif alias_query:
+            match = self._debtor_repo.find_by_alias(alias_query)
+            if match is not None:
+                targets = [item for item in candidates if item.deudor_id == match.debtor.id]
+
+        if not targets:
+            await self._whatsapp.send_text(
+                wa_id,
+                "No encontré ningún recordatorio pendiente que coincida para cancelar.",
+            )
+            return
+
+        for item in targets:
+            self._reminder_repo.cancel(item.id)
+
+        await self._whatsapp.send_text(
+            wa_id,
+            f"Se cancelaron {len(targets)} recordatorio(s) de cobro correctamente.",
+        )
+
     def _format_draft_summary(
         self,
         tx: Transaction,
@@ -656,6 +909,11 @@ class MessageFlowHandler:
         lines.append(f"- Tasa BCV: {bcv_str} | Binance P2P: {p2p_str}")
         if tx.tasa_personalizada is not None:
             lines.append(f"- Tasa personalizada: {tx.tasa_personalizada:.4f}")
+        if tx.tipo in FX_TYPES and tx.moneda in FX_CURRENCIES:
+            tasa_eff = tx.tasa_personalizada or tx.tasa_usdt_p2p or tx.tasa_bcv
+            if tasa_eff is not None:
+                total_ves = (tx.monto * tasa_eff).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+                lines.append(f"- Equivalente VES: {total_ves:.2f} VES (tasa {tasa_eff:.4f})")
         lines.append(f"- Capture adjunto: {'Sí (se subirá al confirmar)' if has_capture else 'No'}")
         return "\n".join(lines)
 

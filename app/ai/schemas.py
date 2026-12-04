@@ -9,7 +9,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.db.models import MonedaTipo, TipoTransaccion
+from app.db.models import MonedaTipo, RecurrenciaRecordatorio, TipoTransaccion
 
 
 class IntentType(StrEnum):
@@ -18,9 +18,13 @@ class IntentType(StrEnum):
     REGISTRAR_MOVIMIENTO = "registrar_movimiento"
     EDITAR_BORRADOR = "editar_borrador"
     CONSULTAR_SALDO = "consultar_saldo"
+    CONSULTAR_BALANCE_DIVISAS = "consultar_balance_divisas"
     LISTAR_DEUDORES = "listar_deudores"
     VER_EVIDENCIA = "ver_evidencia"
     ANULAR_MOVIMIENTO = "anular_movimiento"
+    CREAR_RECORDATORIO = "crear_recordatorio"
+    LISTAR_RECORDATORIOS = "listar_recordatorios"
+    CANCELAR_RECORDATORIO = "cancelar_recordatorio"
     CONSULTA_GENERAL = "consulta_general"
 
 
@@ -102,6 +106,45 @@ class ExtractedMovement(BaseModel):
         return _parse_optional_decimal(value)
 
 
+class ExtractedReminder(BaseModel):
+    """Entidades estructuradas para crear o cancelar un recordatorio de cobro."""
+
+    alias: str | None = Field(
+        default=None,
+        description="Alias normalizado del deudor a quien se le debe cobrar.",
+    )
+    programado_para: datetime | None = Field(
+        default=None,
+        description="Fecha y hora ISO 8601 (con zona horaria -04:00 o UTC) del recordatorio.",
+    )
+    monto_esperado: Decimal | None = Field(
+        default=None,
+        gt=Decimal("0"),
+        description="Monto esperado a cobrar si el usuario lo especificó.",
+    )
+    moneda: MonedaTipo | None = Field(
+        default=None,
+        description="Moneda del monto esperado (USD, VES o USDT).",
+    )
+    mensaje: str | None = Field(
+        default=None,
+        description="Nota o concepto del recordatorio de cobro.",
+    )
+    recurrencia: RecurrenciaRecordatorio = Field(
+        default=RecurrenciaRecordatorio.ONCE,
+        description="Frecuencia del recordatorio: once, daily, weekly o monthly.",
+    )
+    recordatorio_id_corto: str | None = Field(
+        default=None,
+        description="Prefijo del ID del recordatorio cuando el usuario pide cancelarlo.",
+    )
+
+    @field_validator("monto_esperado", mode="before")
+    @classmethod
+    def _coerce_monto(cls, value: Any) -> Decimal | None:
+        return _parse_optional_decimal(value)
+
+
 class ExtractionResult(BaseModel):
     """Salida estructurada principal producida por Gemini para cada mensaje entrante."""
 
@@ -109,6 +152,10 @@ class ExtractionResult(BaseModel):
     movimiento: ExtractedMovement | None = Field(
         default=None,
         description="Datos del movimiento para `registrar_movimiento` o `editar_borrador`.",
+    )
+    recordatorio: ExtractedReminder | None = Field(
+        default=None,
+        description="Datos para `crear_recordatorio` o `cancelar_recordatorio`.",
     )
     ocr_raw_json: OcrCaptureData | None = Field(
         default=None,
@@ -185,6 +232,26 @@ def extraction_json_schema() -> dict[str, Any]:
                     "descripcion": {"type": "string", "nullable": True},
                     "tasa_personalizada": {"type": "string", "nullable": True},
                     "deuda_padre_referencia": {"type": "string", "nullable": True},
+                },
+            },
+            "recordatorio": {
+                "type": "object",
+                "nullable": True,
+                "properties": {
+                    "alias": {"type": "string", "nullable": True},
+                    "programado_para": {"type": "string", "nullable": True},
+                    "monto_esperado": {"type": "string", "nullable": True},
+                    "moneda": {
+                        "type": "string",
+                        "nullable": True,
+                        "enum": [m.value for m in MonedaTipo],
+                    },
+                    "mensaje": {"type": "string", "nullable": True},
+                    "recurrencia": {
+                        "type": "string",
+                        "enum": [r.value for r in RecurrenciaRecordatorio],
+                    },
+                    "recordatorio_id_corto": {"type": "string", "nullable": True},
                 },
             },
             "ocr_raw_json": {

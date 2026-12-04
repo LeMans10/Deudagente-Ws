@@ -20,6 +20,26 @@ class TipoTransaccion(StrEnum):
     ABONO_REALIZADO = "abono_realizado"
     ENTRADA = "entrada"
     SALIDA = "salida"
+    COMPRA_DIVISA = "compra_divisa"
+    VENTA_DIVISA = "venta_divisa"
+
+
+class EstadoRecordatorio(StrEnum):
+    """Estados de un recordatorio de cobro."""
+
+    PENDING = "pending"
+    SENT = "sent"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+
+
+class RecurrenciaRecordatorio(StrEnum):
+    """Frecuencia de repetición de un recordatorio de cobro."""
+
+    ONCE = "once"
+    DAILY = "daily"
+    WEEKLY = "weekly"
+    MONTHLY = "monthly"
 
 
 class MonedaTipo(StrEnum):
@@ -294,3 +314,91 @@ class MonthlySummary(BaseModel):
         default_factory=dict
     )
     transaction_count: int = 0
+
+
+class FxCurrencyBalance(BaseModel):
+    """Balance de compra/venta de una divisa (`USD` o `USDT`) contra `VES` en `Decimal`."""
+
+    moneda: MonedaTipo
+    total_comprado: Decimal = Decimal("0.00")
+    total_vendido: Decimal = Decimal("0.00")
+    saldo_neto_divisa: Decimal = Decimal("0.00")
+    ves_gastado_compras: Decimal = Decimal("0.00")
+    ves_recibido_ventas: Decimal = Decimal("0.00")
+    tasa_promedio_compra: Decimal | None = None
+    tasa_promedio_venta: Decimal | None = None
+    spread_promedio_ves: Decimal | None = None
+    ganancia_realizada_ves: Decimal | None = None
+    operaciones_compra: int = 0
+    operaciones_venta: int = 0
+
+
+class FxBalanceSummary(BaseModel):
+    """Resumen consolidado de compras y ventas de USD y USDT contra VES."""
+
+    by_currency: list[FxCurrencyBalance] = Field(default_factory=list)
+    total_comprado_usd_equiv: Decimal = Decimal("0.00")
+    total_vendido_usd_equiv: Decimal = Decimal("0.00")
+    saldo_neto_usd_equiv: Decimal = Decimal("0.00")
+    ves_gastado_compras: Decimal = Decimal("0.00")
+    ves_recibido_ventas: Decimal = Decimal("0.00")
+    tasa_promedio_compra: Decimal | None = None
+    tasa_promedio_venta: Decimal | None = None
+    spread_promedio_ves: Decimal | None = None
+    ganancia_realizada_ves: Decimal | None = None
+
+
+class ReminderCreate(BaseModel):
+    """Datos para crear un recordatorio de cobro en `recordatorios_cobro`."""
+
+    deudor_id: UUID
+    transaccion_id: UUID | None = None
+    monto_esperado: Decimal | None = Field(default=None, gt=Decimal("0"))
+    moneda: MonedaTipo = MonedaTipo.USD
+    mensaje: str | None = None
+    programado_para: datetime
+    recurrencia: RecurrenciaRecordatorio = RecurrenciaRecordatorio.ONCE
+
+    @field_validator("monto_esperado", mode="before")
+    @classmethod
+    def _coerce_monto(cls, value: Any) -> Decimal | None:
+        return _to_decimal(value)
+
+    def to_db_payload(self) -> dict[str, Any]:
+        return {
+            "deudor_id": str(self.deudor_id),
+            "transaccion_id": str(self.transaccion_id) if self.transaccion_id else None,
+            "monto_esperado": (
+                str(self.monto_esperado.quantize(Decimal("0.01")))
+                if self.monto_esperado is not None
+                else None
+            ),
+            "moneda": self.moneda.value,
+            "mensaje": self.mensaje,
+            "programado_para": self.programado_para.astimezone(UTC).isoformat(),
+            "recurrencia": self.recurrencia.value,
+            "estado": EstadoRecordatorio.PENDING.value,
+        }
+
+
+class CollectionReminder(BaseModel):
+    """Registro persistido de `recordatorios_cobro`."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    deudor_id: UUID
+    transaccion_id: UUID | None = None
+    monto_esperado: Decimal | None = None
+    moneda: MonedaTipo = MonedaTipo.USD
+    mensaje: str | None = None
+    programado_para: datetime
+    recurrencia: RecurrenciaRecordatorio = RecurrenciaRecordatorio.ONCE
+    estado: EstadoRecordatorio = EstadoRecordatorio.PENDING
+    ultimo_envio: datetime | None = None
+    created_at: datetime
+
+    @field_validator("monto_esperado", mode="before")
+    @classmethod
+    def _coerce_monto(cls, value: Any) -> Decimal | None:
+        return _to_decimal(value)

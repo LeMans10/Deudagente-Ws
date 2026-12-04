@@ -15,7 +15,7 @@ services:
       - key: APP_ENV
         value: "production"
       - key: APP_VERSION
-        value: "1.0.0"
+        value: "1.1.0"
       - key: LOG_LEVEL
         value: "INFO"
       - key: GEMINI_MODEL
@@ -32,6 +32,10 @@ services:
         sync: false
       - key: ALLOWED_WA_ID
         sync: false
+      - key: WHATSAPP_REMINDER_TEMPLATE_NAME
+        sync: false
+      - key: WHATSAPP_REMINDER_TEMPLATE_LANG
+        value: "es"
       - key: GEMINI_API_KEY
         sync: false
       - key: SUPABASE_URL
@@ -45,6 +49,8 @@ services:
       - key: GDRIVE_REFRESH_TOKEN
         sync: false
       - key: GDRIVE_ROOT_FOLDER_ID
+        sync: false
+      - key: GDRIVE_FX_SPREADSHEET_ID
         sync: false
       - key: SECURITY_PIN_HASH
         sync: false

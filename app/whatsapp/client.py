@@ -134,6 +134,36 @@ class WhatsAppClient:
         }
         return await self._post_message(payload)
 
+    async def send_template(
+        self,
+        to_wa_id: str,
+        template_name: str,
+        language_code: str = "es",
+        body_parameters: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Envía un mensaje de plantilla aprobada por Meta (válido fuera de la ventana de 24h)."""
+        template_obj: dict[str, Any] = {
+            "name": template_name,
+            "language": {"code": language_code},
+        }
+        if body_parameters:
+            template_obj["components"] = [
+                {
+                    "type": "body",
+                    "parameters": [
+                        {"type": "text", "text": str(param)} for param in body_parameters
+                    ],
+                }
+            ]
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to_wa_id,
+            "type": "template",
+            "template": template_obj,
+        }
+        return await self._post_message(payload)
+
     async def send_interactive_buttons(
         self,
         to_wa_id: str,

@@ -22,7 +22,7 @@ class Settings(BaseSettings):
 
     # Entorno de aplicación
     APP_ENV: Literal["development", "staging", "production", "test"] = "development"
-    APP_VERSION: str = "1.0.0"
+    APP_VERSION: str = "1.1.0"
     LOG_LEVEL: str = "INFO"
     TIMEZONE: str = "America/Caracas"
 
@@ -35,6 +35,18 @@ class Settings(BaseSettings):
         ...,
         min_length=7,
         description="Único wa_id autorizado en lista blanca estricta.",
+    )
+    WHATSAPP_REMINDER_TEMPLATE_NAME: str | None = Field(
+        default=None,
+        description=(
+            "Nombre opcional de plantilla Meta aprobada para recordatorios de cobro "
+            "fuera de la ventana de 24h."
+        ),
+    )
+    WHATSAPP_REMINDER_TEMPLATE_LANG: str = Field(
+        default="es",
+        min_length=2,
+        description="Código de idioma de la plantilla Meta (ej. es, es_ES).",
     )
 
     # Gemini API
@@ -57,6 +69,13 @@ class Settings(BaseSettings):
     GDRIVE_CLIENT_SECRET: SecretStr = Field(...)
     GDRIVE_REFRESH_TOKEN: SecretStr = Field(...)
     GDRIVE_ROOT_FOLDER_ID: str = Field(..., min_length=1)
+    GDRIVE_FX_SPREADSHEET_ID: str | None = Field(
+        default=None,
+        description=(
+            "ID opcional de la hoja Google Sheets para balance de divisas "
+            "(si se omite, se busca/crea automáticamente en FinanzasBot/)."
+        ),
+    )
 
     # Seguridad y respaldo
     SECURITY_PIN_HASH: SecretStr = Field(

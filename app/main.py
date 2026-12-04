@@ -16,7 +16,9 @@ from app.core.logging import configure_logging, get_logger
 from app.core.responses import JsonApiDocument, JsonApiErrorDocument, jsonapi_success
 from app.db.client import create_supabase_client
 from app.db.debtors import DebtorRepository
+from app.db.reminders import ReminderRepository
 from app.db.transactions import TransactionRepository
+from app.drive.sheets import FxSheetsLedger, build_sheets_service
 from app.drive.storage import DriveStorage, build_drive_service
 from app.handlers.message_flow import MessageFlowHandler
 from app.rates.service import RatesService
@@ -42,7 +44,7 @@ class HealthAttributes(BaseModel):
     """Atributos del recurso `health` en JSON:API."""
 
     status: str = Field(..., examples=["ok"])
-    version: str = Field(..., examples=["1.0.0"])
+    version: str = Field(..., examples=["1.1.0"])
     environment: str = Field(..., examples=["development"])
 
 
@@ -67,10 +69,17 @@ def create_app(
                 supabase_client = create_supabase_client(resolved_settings)
                 debtor_repo = DebtorRepository(supabase_client)
                 tx_repo = TransactionRepository(supabase_client)
+                reminder_repo = ReminderRepository(supabase_client)
                 drive_service = build_drive_service(resolved_settings)
                 drive_storage = DriveStorage(
                     service=drive_service,
                     root_folder_id=resolved_settings.GDRIVE_ROOT_FOLDER_ID,
+                )
+                sheets_service = build_sheets_service(resolved_settings)
+                fx_sheets = FxSheetsLedger(
+                    drive_storage=drive_storage,
+                    sheets_service=sheets_service,
+                    spreadsheet_id=resolved_settings.GDRIVE_FX_SPREADSHEET_ID,
                 )
                 whatsapp_client = WhatsAppClient(
                     token=resolved_settings.WHATSAPP_TOKEN.get_secret_value(),
@@ -90,6 +99,8 @@ def create_app(
                     rates_service=rates_service,
                     extractor=extractor,
                     drive_storage=drive_storage,
+                    reminder_repo=reminder_repo,
+                    fx_sheets=fx_sheets,
                 )
                 application.state.message_processor = flow_handler.handle_message
             except Exception as exc:

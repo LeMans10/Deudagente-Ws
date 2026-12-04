@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from uuid import UUID
 
@@ -13,6 +13,8 @@ from app.db.models import (
     EstadoTransaccion,
     Evidence,
     EvidenceCreate,
+    FxBalanceSummary,
+    FxCurrencyBalance,
     MonedaTipo,
     MonthlySummary,
     TipoTransaccion,
@@ -20,6 +22,11 @@ from app.db.models import (
     TransactionCreate,
     TransactionDraftUpdate,
 )
+
+MONEY_QUANTUM = Decimal("0.01")
+RATE_QUANTUM = Decimal("0.0001")
+FX_CURRENCIES = (MonedaTipo.USD, MonedaTipo.USDT)
+FX_TYPES = (TipoTransaccion.COMPRA_DIVISA, TipoTransaccion.VENTA_DIVISA)
 
 
 class TransactionRepository:
@@ -263,6 +270,142 @@ class TransactionRepository:
             month=month,
             totals_by_currency=totals,
             transaction_count=len(rows),
+        )
+
+    def list_confirmed_fx_transactions(self) -> list[Transaction]:
+        """Lista todas las compras y ventas confirmadas de USD y USDT ordenadas por fecha."""
+        response = (
+            self._client.table("transacciones")
+            .select("*")
+            .eq("estado", EstadoTransaccion.CONFIRMED.value)
+            .order("fecha_movimiento", desc=False)
+            .execute()
+        )
+        results: list[Transaction] = []
+        for row in response.data or []:
+            tx = Transaction.model_validate(row)
+            if tx.tipo in FX_TYPES and tx.moneda in FX_CURRENCIES:
+                results.append(tx)
+        return results
+
+    def get_fx_balance(self) -> FxBalanceSummary:
+        """Calcula el balance consolidado de compra/venta de USD y USDT contra VES en `Decimal`."""
+        fx_txs = self.list_confirmed_fx_transactions()
+
+        by_currency: list[FxCurrencyBalance] = []
+        agg_comprado = Decimal("0.00")
+        agg_vendido = Decimal("0.00")
+        agg_ves_compras = Decimal("0.00")
+        agg_ves_ventas = Decimal("0.00")
+
+        for moneda in FX_CURRENCIES:
+            txs_moneda = [tx for tx in fx_txs if tx.moneda == moneda]
+            if not txs_moneda:
+                continue
+
+            comprado = Decimal("0.00")
+            vendido = Decimal("0.00")
+            ves_compras = Decimal("0.00")
+            ves_ventas = Decimal("0.00")
+            ops_compra = 0
+            ops_venta = 0
+
+            for tx in txs_moneda:
+                effective_rate = tx.tasa_personalizada or tx.tasa_usdt_p2p or tx.tasa_bcv
+                ves_amount = (
+                    (tx.monto * effective_rate).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+                    if effective_rate is not None
+                    else Decimal("0.00")
+                )
+                if tx.tipo == TipoTransaccion.COMPRA_DIVISA:
+                    comprado += tx.monto
+                    ves_compras += ves_amount
+                    ops_compra += 1
+                else:
+                    vendido += tx.monto
+                    ves_ventas += ves_amount
+                    ops_venta += 1
+
+            avg_buy = (
+                (ves_compras / comprado).quantize(RATE_QUANTUM, rounding=ROUND_HALF_UP)
+                if comprado > Decimal("0") and ves_compras > Decimal("0")
+                else None
+            )
+            avg_sell = (
+                (ves_ventas / vendido).quantize(RATE_QUANTUM, rounding=ROUND_HALF_UP)
+                if vendido > Decimal("0") and ves_ventas > Decimal("0")
+                else None
+            )
+            spread = (
+                (avg_sell - avg_buy).quantize(RATE_QUANTUM, rounding=ROUND_HALF_UP)
+                if avg_buy is not None and avg_sell is not None
+                else None
+            )
+            matched_volume = min(comprado, vendido)
+            realized_pnl = (
+                (spread * matched_volume).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+                if spread is not None and matched_volume > Decimal("0")
+                else None
+            )
+
+            by_currency.append(
+                FxCurrencyBalance(
+                    moneda=moneda,
+                    total_comprado=comprado.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP),
+                    total_vendido=vendido.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP),
+                    saldo_neto_divisa=(comprado - vendido).quantize(
+                        MONEY_QUANTUM, rounding=ROUND_HALF_UP
+                    ),
+                    ves_gastado_compras=ves_compras.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP),
+                    ves_recibido_ventas=ves_ventas.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP),
+                    tasa_promedio_compra=avg_buy,
+                    tasa_promedio_venta=avg_sell,
+                    spread_promedio_ves=spread,
+                    ganancia_realizada_ves=realized_pnl,
+                    operaciones_compra=ops_compra,
+                    operaciones_venta=ops_venta,
+                )
+            )
+            agg_comprado += comprado
+            agg_vendido += vendido
+            agg_ves_compras += ves_compras
+            agg_ves_ventas += ves_ventas
+
+        agg_avg_buy = (
+            (agg_ves_compras / agg_comprado).quantize(RATE_QUANTUM, rounding=ROUND_HALF_UP)
+            if agg_comprado > Decimal("0") and agg_ves_compras > Decimal("0")
+            else None
+        )
+        agg_avg_sell = (
+            (agg_ves_ventas / agg_vendido).quantize(RATE_QUANTUM, rounding=ROUND_HALF_UP)
+            if agg_vendido > Decimal("0") and agg_ves_ventas > Decimal("0")
+            else None
+        )
+        agg_spread = (
+            (agg_avg_sell - agg_avg_buy).quantize(RATE_QUANTUM, rounding=ROUND_HALF_UP)
+            if agg_avg_buy is not None and agg_avg_sell is not None
+            else None
+        )
+        agg_matched = min(agg_comprado, agg_vendido)
+        agg_pnl = (
+            (agg_spread * agg_matched).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+            if agg_spread is not None and agg_matched > Decimal("0")
+            else None
+        )
+
+        return FxBalanceSummary(
+            by_currency=by_currency,
+            total_comprado_usd_equiv=agg_comprado.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP),
+            total_vendido_usd_equiv=agg_vendido.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP),
+            saldo_neto_usd_equiv=(agg_comprado - agg_vendido).quantize(
+                MONEY_QUANTUM, rounding=ROUND_HALF_UP
+            ),
+            ves_gastado_compras=agg_ves_compras.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP),
+            ves_recibido_ventas=agg_ves_ventas.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP),
+            tasa_promedio_compra=agg_avg_buy,
+            tasa_promedio_venta=agg_avg_sell,
+            spread_promedio_ves=agg_spread,
+            ganancia_realizada_ves=agg_pnl,
         )
 
     def get_cached_rates(self, target_date: date) -> CachedRates | None:

@@ -7,6 +7,17 @@ y este proyecto adhiere a [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-03
+
+### Added
+- Migración SQL `migrations/002_fx_and_reminders.sql` añadiendo `compra_divisa`/`venta_divisa` al enum `tipo_transaccion`, vista `v_balance_divisas`, tabla `recordatorios_cobro` con RLS estricto y contra-asientos FX en `fn_anular_transaccion`.
+- Balance de compra y venta de divisas (`USD` y `USDT` contra `VES`) en `Decimal` (`TransactionRepository.get_fx_balance`) con saldo neto, tasas promedio ponderadas, spread y ganancia realizada en VES.
+- Respaldo automático en Google Sheets (`app/drive/sheets.py` — `FxSheetsLedger`) reutilizando el mismo OAuth2 `drive.file`, con pestañas `Movimientos` y `Resumen` dentro de `FinanzasBot/Balance_Divisas_USD_USDT`.
+- Gestión de recordatorios de cobro (`app/db/reminders.py`, intenciones `crear_recordatorio`, `listar_recordatorios`, `cancelar_recordatorio` y `consultar_balance_divisas`) con recurrencia única, diaria, semanal o mensual.
+- Soporte de mensajes de plantilla Meta (`WhatsAppClient.send_template`) para envíos fuera de la ventana de 24h, despachador programado `scripts/send_reminders.py` y workflow cron por hora `.github/workflows/reminders.yml`.
+- Inclusión de `recordatorios_cobro` en el respaldo diario cifrado (`scripts/daily_backup.py`).
+- Suite completa de pruebas en `tests/test_fx_and_reminders.py`.
+
 ## [1.0.0] - 2026-12-02
 
 ### Added

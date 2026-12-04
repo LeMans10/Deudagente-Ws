@@ -25,6 +25,7 @@ BACKUP_TABLES: tuple[str, ...] = (
     "evidencias",
     "tasas_cache",
     "auditoria",
+    "recordatorios_cobro",
 )
 
 

@@ -118,6 +118,16 @@ class DriveStorage:
         self._app_folder_name = app_folder_name
         self._folder_cache: dict[tuple[str, str], str] = {}
 
+    @property
+    def drive_service(self) -> Any:
+        """Retorna el cliente subyacente de Google Drive API v3."""
+        return self._service
+
+    @property
+    def app_folder_name(self) -> str:
+        """Retorna el nombre de la carpeta raíz lógica de la aplicación."""
+        return self._app_folder_name
+
     def ensure_folder(self, name: str, parent_id: str) -> str:
         """Busca o crea de forma idempotente una subcarpeta dentro de `parent_id`."""
         cache_key = (parent_id, name)

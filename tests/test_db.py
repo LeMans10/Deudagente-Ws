@@ -76,6 +76,10 @@ class _FakeQuery:
         self._filters.append(("lt", column, value))
         return self
 
+    def lte(self, column: str, value: Any) -> _FakeQuery:
+        self._filters.append(("lte", column, value))
+        return self
+
     def order(self, column: str, desc: bool = False) -> _FakeQuery:
         self._orders.append((column, desc))
         return self
@@ -100,6 +104,8 @@ class _FakeQuery:
             if op == "gte" and (current is None or str(current) < str(val)):
                 return False
             if op == "lt" and (current is None or str(current) >= str(val)):
+                return False
+            if op == "lte" and (current is None or str(current) > str(val)):
                 return False
         return True
 
@@ -230,6 +236,7 @@ class FakeSupabaseClient:
             "evidencias": [],
             "tasas_cache": [],
             "auditoria": [],
+            "recordatorios_cobro": [],
             "v_saldos_deudores": [],
         }
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deudagente-ws"
-version = "1.0.0"
+version = "1.1.0"
 description = "Agente financiero personal por WhatsApp con Supabase, Google Drive y Gemini."
 readme = "README.md"
 requires-python = ">=3.12"
